@@ -40,7 +40,17 @@ type ImageConfig struct {
 	UpgradeOnPatchDiff  bool   `yaml:"upgradeOnPatchDiff"`
 	AlertOnDigestDiff   bool   `yaml:"alertOnDigestDiff"`
 	UpgradeOnDigestDiff bool   `yaml:"upgradeOnDigestDiff"`
-	UpgradeScript       string `yaml:"upgradeScript,omitempty"`
+	// UpgradeScript runs on a version bump (see UpgradeOnPatchDiff); it is
+	// substituted with fromVersionNumber/toVersionNumber, e.g. to pull a
+	// specific new tag. RebuildScript runs on a same-tag digest change
+	// (see UpgradeOnDigestDiff); fromVersionNumber/toVersionNumber are
+	// both the unchanged tag there, so a script that only needs to
+	// re-pull and recreate the container typically doesn't need either.
+	// They are deliberately separate: rebuilding a custom image FROM a
+	// changed base image is a different procedure than upgrading to a new
+	// upstream version.
+	UpgradeScript string `yaml:"upgradeScript,omitempty"`
+	RebuildScript string `yaml:"rebuildScript,omitempty"`
 }
 
 var (
@@ -144,7 +154,7 @@ func main() {
 			if repo.UpgradeOnPatchDiff && repo.UpgradeScript != "" {
 				fmt.Printf("%s: %s has a newer version available (%s) than currently installed (%s).\n",
 					date, repo.Name, latest, current)
-				runUpgradeScript(repo, current, latest)
+				runUpgradeScript(repo, repo.UpgradeScript, current, latest)
 			} else if repo.AlertOnPatchDiff {
 				addToAlertMessage(repo.Name, current, latest)
 			} else {
@@ -197,10 +207,10 @@ func handleSameTag(repo *ImageConfig, tag, currentDigest, latestDigest string) {
 		return
 	}
 
-	if repo.UpgradeOnDigestDiff && repo.UpgradeScript != "" {
+	if repo.UpgradeOnDigestDiff && repo.RebuildScript != "" {
 		fmt.Printf("%s: %s has a rebuilt image for tag %s (local digest %s, remote digest %s).\n",
 			date, repo.Name, tag, currentDigest, latestDigest)
-		runUpgradeScript(repo, tag, tag)
+		runUpgradeScript(repo, repo.RebuildScript, tag, tag)
 		return
 	}
 
@@ -214,11 +224,13 @@ func handleSameTag(repo *ImageConfig, tag, currentDigest, latestDigest string) {
 	}
 }
 
-// runUpgradeScript substitutes from/to into the configured upgrade script and
-// runs it, recording the outcome in mailMessage. from and to are equal for a
-// digest-only rebuild of the same tag.
-func runUpgradeScript(repo *ImageConfig, from, to string) {
-	upgradeCmd := strings.ReplaceAll(repo.UpgradeScript, "fromVersionNumber", from)
+// runUpgradeScript substitutes from/to into script and runs it, recording
+// the outcome in mailMessage. from and to are equal for a digest-only
+// rebuild of the same tag. script is whichever of repo.UpgradeScript
+// (version bump) or repo.RebuildScript (same-tag rebuild) applies to the
+// caller.
+func runUpgradeScript(repo *ImageConfig, script, from, to string) {
+	upgradeCmd := strings.ReplaceAll(script, "fromVersionNumber", from)
 	upgradeCmd = strings.ReplaceAll(upgradeCmd, "toVersionNumber", to)
 
 	fmt.Printf("%s: %s upgrading using script: %s\n", date, repo.Name, upgradeCmd)
@@ -228,9 +240,9 @@ func runUpgradeScript(repo *ImageConfig, from, to string) {
 
 	var messageForMail string
 	if err != nil {
-		messageForMail = fmt.Sprintf("%s: Error occurred while upgrading %s: %v\n", date, repo.Name, err)
+		messageForMail = fmt.Sprintf("%s: Error occurred while upgrading: %v\n", repo.Name, err)
 	} else {
-		messageForMail = fmt.Sprintf("%s: Successfully upgraded %s from %s to %s\n", date, repo.Name, from, to)
+		messageForMail = fmt.Sprintf("%s: Successfully upgraded from %s to %s\n", repo.Name, from, to)
 	}
 	mailMessage.WriteString(messageForMail)
 	fmt.Print(messageForMail)

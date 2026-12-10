@@ -12,7 +12,12 @@ images:
     upgradeOnPatchDiff: true
     alertOnDigestDiff: true
     upgradeOnDigestDiff: true
+    # Runs on a version bump, e.g. nginx 1.27.2 -> 1.27.3.
     upgradeScript: "/path/to/upgrade_nginx.sh -f fromVersionNumber -t toVersionNumber"
+    # Runs when the same tag gets rebuilt upstream (e.g. a base-image CVE
+    # patch with no version bump) - typically just re-pull and recreate,
+    # since there's no version change to apply.
+    rebuildScript: "/path/to/rebuild_nginx.sh"
   - name: gcr.io/my-project/my-image
     registry: gcr
     alertOnPatchDiff: true

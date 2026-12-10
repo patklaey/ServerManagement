@@ -149,20 +149,39 @@ func TestHandleSameTagDigestDiffWithoutAlertOrUpgradeIsSilent(t *testing.T) {
 	}
 }
 
-func TestHandleSameTagDigestDiffRunsUpgradeScript(t *testing.T) {
+func TestHandleSameTagDigestDiffRunsRebuildScript(t *testing.T) {
 	mailMessage.Reset()
 	defer mailMessage.Reset()
 
 	repo := &ImageConfig{
 		Name:                "library/nginx",
 		UpgradeOnDigestDiff: true,
-		UpgradeScript:       "echo rebuilding fromVersionNumber toVersionNumber",
+		RebuildScript:       "echo rebuilding fromVersionNumber toVersionNumber",
 	}
 	handleSameTag(repo, "1.2.3", "sha256:old", "sha256:new")
 
 	msg := mailMessage.String()
-	if !strings.Contains(msg, "Successfully upgraded library/nginx from 1.2.3 to 1.2.3") {
+	if !strings.Contains(msg, "Successfully upgraded from 1.2.3 to 1.2.3") {
 		t.Errorf("expected mail message to record the rebuild as an upgrade, got %q", msg)
+	}
+}
+
+// A digest-diff rebuild must use RebuildScript, not UpgradeScript: they are
+// deliberately separate fields/procedures, see the ImageConfig doc comment.
+func TestHandleSameTagDigestDiffIgnoresUpgradeScript(t *testing.T) {
+	mailMessage.Reset()
+	defer mailMessage.Reset()
+
+	repo := &ImageConfig{
+		Name:                "library/nginx",
+		UpgradeOnDigestDiff: true,
+		UpgradeScript:       "echo should-not-run",
+	}
+	handleSameTag(repo, "1.2.3", "sha256:old", "sha256:new")
+
+	msg := mailMessage.String()
+	if strings.Contains(msg, "should-not-run") || strings.Contains(msg, "Successfully upgraded") {
+		t.Errorf("expected no script to run when only UpgradeScript (not RebuildScript) is set, got %q", msg)
 	}
 }
 
@@ -170,11 +189,24 @@ func TestRunUpgradeScriptRecordsFailure(t *testing.T) {
 	mailMessage.Reset()
 	defer mailMessage.Reset()
 
-	repo := &ImageConfig{Name: "library/nginx", UpgradeScript: "exit 1"}
-	runUpgradeScript(repo, "1.2.3", "1.2.4")
+	repo := &ImageConfig{Name: "library/nginx"}
+	runUpgradeScript(repo, "exit 1", "1.2.3", "1.2.4")
 
 	msg := mailMessage.String()
-	if !strings.Contains(msg, "Error occurred while upgrading library/nginx") {
+	if !strings.Contains(msg, "Error occurred while upgrading") {
 		t.Errorf("expected mail message to record the failure, got %q", msg)
+	}
+}
+
+func TestRunUpgradeScriptSubstitutesFromAndTo(t *testing.T) {
+	mailMessage.Reset()
+	defer mailMessage.Reset()
+
+	repo := &ImageConfig{Name: "library/nginx"}
+	runUpgradeScript(repo, "echo from=fromVersionNumber to=toVersionNumber", "1.2.3", "1.3.0")
+
+	msg := mailMessage.String()
+	if !strings.Contains(msg, "Successfully upgraded from 1.2.3 to 1.3.0") {
+		t.Errorf("expected mail message to record the version change, got %q", msg)
 	}
 }
