@@ -126,14 +126,12 @@ func main() {
 			// for this repo:tag the last time we checked, so a rebuild of
 			// the base image can still be detected across runs.
 			baselineDigest := currentDigest
-			trackingBaseline := false
 			if baselineDigest == "" {
 				if digests.path == "" {
 					fmt.Printf("%s: %s: built locally with no recorded digest, and no digestStateFilePath configured to track one, skipping digest check\n", date, repo.Name)
 					continue
 				}
 
-				trackingBaseline = true
 				baselineDigest = digests.get(repo.Name, current)
 				if baselineDigest == "" {
 					fmt.Printf("%s: %s: no digest recorded yet for %s, recording the current one as a baseline\n", date, repo.Name, current)
@@ -142,11 +140,15 @@ func main() {
 				}
 			}
 
-			handleSameTag(repo, current, baselineDigest, latestDigest)
-
-			if trackingBaseline {
-				digests.set(repo.Name, current, latestDigest)
-			}
+			// Record whatever is now actually installed as the new baseline
+			// right away rather than waiting for the next run to observe
+			// it: if handleSameTag ran a rebuild and it succeeded, that's
+			// latestDigest; otherwise it's unchanged. Persisting it now is
+			// what lets a further rebuild landing before the next run still
+			// be caught, instead of comparing against a digest that's
+			// already out of date.
+			installedDigest := handleSameTag(repo, current, baselineDigest, latestDigest)
+			digests.set(repo.Name, current, installedDigest)
 			continue
 		}
 
@@ -154,7 +156,14 @@ func main() {
 			if repo.UpgradeOnPatchDiff && repo.UpgradeScript != "" {
 				fmt.Printf("%s: %s has a newer version available (%s) than currently installed (%s).\n",
 					date, repo.Name, latest, current)
-				runUpgradeScript(repo, repo.UpgradeScript, current, latest)
+				upgraded := runUpgradeScript(repo, repo.UpgradeScript, current, latest)
+				if upgraded && (repo.AlertOnDigestDiff || repo.UpgradeOnDigestDiff) {
+					// Record what we just installed right away, the same
+					// way the same-tag branch above does, instead of
+					// waiting for the next run to observe it via
+					// getLocalImage/the registry again.
+					digests.set(repo.Name, latest, latestDigest)
+				}
 			} else if repo.AlertOnPatchDiff {
 				addToAlertMessage(repo.Name, current, latest)
 			} else {
@@ -200,18 +209,24 @@ func addToAlertMessage(repoName, current, latest string) {
 // latest tag on the registry, and digest checking is enabled and the digests
 // of both images are known. Some images get rebuilt under the same tag (e.g.
 // a base-image CVE patch), so the underlying digest can still have changed
-// even though the version string did not.
-func handleSameTag(repo *ImageConfig, tag, currentDigest, latestDigest string) {
+// even though the version string did not. It returns the digest that is
+// actually installed locally once it returns, for the caller to persist as
+// the new baseline: latestDigest if a rebuild ran and succeeded, otherwise
+// currentDigest unchanged (nothing was installed, so the old baseline still
+// matches what's on disk).
+func handleSameTag(repo *ImageConfig, tag, currentDigest, latestDigest string) string {
 	if currentDigest == latestDigest {
 		fmt.Printf("%s: %s has latest tag and checksum installed (%s)\n", date, repo.Name, tag)
-		return
+		return currentDigest
 	}
 
 	if repo.UpgradeOnDigestDiff && repo.RebuildScript != "" {
 		fmt.Printf("%s: %s has a rebuilt image for tag %s (local digest %s, remote digest %s).\n",
 			date, repo.Name, tag, currentDigest, latestDigest)
-		runUpgradeScript(repo, repo.RebuildScript, tag, tag)
-		return
+		if runUpgradeScript(repo, repo.RebuildScript, tag, tag) {
+			return latestDigest
+		}
+		return currentDigest
 	}
 
 	if repo.AlertOnDigestDiff {
@@ -222,14 +237,18 @@ func handleSameTag(repo *ImageConfig, tag, currentDigest, latestDigest string) {
 		fmt.Printf("%s: %s", date, msg)
 		mailMessage.WriteString(msg)
 	}
+
+	return currentDigest
 }
 
 // runUpgradeScript substitutes from/to into script and runs it, recording
-// the outcome in mailMessage. from and to are equal for a digest-only
-// rebuild of the same tag. script is whichever of repo.UpgradeScript
-// (version bump) or repo.RebuildScript (same-tag rebuild) applies to the
-// caller.
-func runUpgradeScript(repo *ImageConfig, script, from, to string) {
+// the outcome in mailMessage, and reports whether it succeeded so the
+// caller can decide whether the installed image actually changed (e.g.
+// whether to persist a new digest baseline). from and to are equal for a
+// digest-only rebuild of the same tag. script is whichever of
+// repo.UpgradeScript (version bump) or repo.RebuildScript (same-tag
+// rebuild) applies to the caller.
+func runUpgradeScript(repo *ImageConfig, script, from, to string) bool {
 	upgradeCmd := strings.ReplaceAll(script, "fromVersionNumber", from)
 	upgradeCmd = strings.ReplaceAll(upgradeCmd, "toVersionNumber", to)
 
@@ -247,6 +266,8 @@ func runUpgradeScript(repo *ImageConfig, script, from, to string) {
 	mailMessage.WriteString(messageForMail)
 	fmt.Print(messageForMail)
 	fmt.Printf("Output: %s\n", string(output))
+
+	return err == nil
 }
 
 func isPatchDiffOnly(current, latest string) bool {
@@ -281,18 +302,20 @@ func parseVersion(v string) version {
 }
 
 // canonicalLocalRepo maps a registry repo name to the name under which the
-// image is tagged locally, for the few repos we build and tag ourselves.
-func canonicalLocalRepo(repo string) string {
+// image is tagged locally, for the few repos we build and tag ourselves, and
+// reports whether repo is one of those self-built images (as opposed to one
+// pulled directly under its registry name).
+func canonicalLocalRepo(repo string) (local string, selfBuilt bool) {
 	repo = strings.TrimPrefix(repo, "library/")
 
 	switch repo {
 	case "wordpress":
-		return "patklaey/wordpress"
+		return "patklaey/wordpress", true
 	case "nginx":
-		return "patklaey/nginx"
+		return "patklaey/nginx", true
 	}
 
-	return repo
+	return repo, false
 }
 
 // getLocalImage returns the non-"latest" tag and manifest digest that the
@@ -300,10 +323,17 @@ func canonicalLocalRepo(repo string) string {
 // (not the `docker images` CLI: filtering it by a repo:tag reference is
 // known to report the digest as "<none>" even when the daemon has it,
 // see https://github.com/moby/moby/issues/35270).
-// digest is "" if the matching image has no recorded RepoDigest, e.g. it
-// was built locally rather than pulled.
+//
+// digest is always "" for a self-built image (see canonicalLocalRepo):
+// with the containerd image store (the default since Docker switched to it,
+// e.g. Docker 29.10.2 on Ubuntu 26.04), the daemon reports a RepoDigest even
+// for an image that was only ever `docker build`'t, never pulled or pushed.
+// That digest is just the content digest of the local image's own manifest,
+// unrelated to the upstream base image's digest on the registry, so it must
+// never be compared against one - the state-file baseline is the only
+// meaningful ground truth for these.
 func getLocalImage(repo string) (tag, digest string, err error) {
-	repo = canonicalLocalRepo(repo)
+	repo, selfBuilt := canonicalLocalRepo(repo)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -326,6 +356,9 @@ func getLocalImage(repo string) (tag, digest string, err error) {
 			t, ok := strings.CutPrefix(repoTag, repo+":")
 			if !ok || t == "latest" {
 				continue
+			}
+			if selfBuilt {
+				return t, "", nil
 			}
 			return t, firstDigest(img.RepoDigests, repo), nil
 		}

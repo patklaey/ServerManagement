@@ -93,21 +93,23 @@ func TestIsValidVersion(t *testing.T) {
 
 func TestCanonicalLocalRepo(t *testing.T) {
 	tests := []struct {
-		input string
-		want  string
+		input         string
+		wantLocal     string
+		wantSelfBuilt bool
 	}{
-		{"wordpress", "patklaey/wordpress"},
-		{"library/wordpress", "patklaey/wordpress"},
-		{"nginx", "patklaey/nginx"},
-		{"library/nginx", "patklaey/nginx"},
-		{"owncloud/server", "owncloud/server"},
-		{"library/busybox", "busybox"},
+		{"wordpress", "patklaey/wordpress", true},
+		{"library/wordpress", "patklaey/wordpress", true},
+		{"nginx", "patklaey/nginx", true},
+		{"library/nginx", "patklaey/nginx", true},
+		{"owncloud/server", "owncloud/server", false},
+		{"library/busybox", "busybox", false},
 	}
 
 	for _, tt := range tests {
-		got := canonicalLocalRepo(tt.input)
-		if got != tt.want {
-			t.Errorf("canonicalLocalRepo(%q) = %q, want %q", tt.input, got, tt.want)
+		gotLocal, gotSelfBuilt := canonicalLocalRepo(tt.input)
+		if gotLocal != tt.wantLocal || gotSelfBuilt != tt.wantSelfBuilt {
+			t.Errorf("canonicalLocalRepo(%q) = (%q, %v), want (%q, %v)",
+				tt.input, gotLocal, gotSelfBuilt, tt.wantLocal, tt.wantSelfBuilt)
 		}
 	}
 }
@@ -117,10 +119,13 @@ func TestHandleSameTagSameDigestDoesNotAlert(t *testing.T) {
 	defer mailMessage.Reset()
 
 	repo := &ImageConfig{Name: "library/nginx", AlertOnDigestDiff: true, UpgradeOnDigestDiff: true}
-	handleSameTag(repo, "1.2.3", "sha256:same", "sha256:same")
+	got := handleSameTag(repo, "1.2.3", "sha256:same", "sha256:same")
 
 	if mailMessage.Len() != 0 {
 		t.Errorf("expected no mail message for matching digests, got %q", mailMessage.String())
+	}
+	if got != "sha256:same" {
+		t.Errorf("handleSameTag() = %q, want sha256:same", got)
 	}
 }
 
@@ -129,11 +134,16 @@ func TestHandleSameTagDigestDiffAlertsWhenConfigured(t *testing.T) {
 	defer mailMessage.Reset()
 
 	repo := &ImageConfig{Name: "library/nginx", AlertOnDigestDiff: true}
-	handleSameTag(repo, "1.2.3", "sha256:old", "sha256:new")
+	got := handleSameTag(repo, "1.2.3", "sha256:old", "sha256:new")
 
 	msg := mailMessage.String()
 	if !strings.Contains(msg, "library/nginx") || !strings.Contains(msg, "sha256:old") || !strings.Contains(msg, "sha256:new") {
 		t.Errorf("expected mail message to mention repo and both digests, got %q", msg)
+	}
+	// Alert-only: nothing was actually installed, so the baseline to
+	// persist must stay the old digest, not jump to latestDigest.
+	if got != "sha256:old" {
+		t.Errorf("handleSameTag() = %q, want sha256:old (alert-only, nothing installed)", got)
 	}
 }
 
@@ -142,10 +152,13 @@ func TestHandleSameTagDigestDiffWithoutAlertOrUpgradeIsSilent(t *testing.T) {
 	defer mailMessage.Reset()
 
 	repo := &ImageConfig{Name: "library/nginx"}
-	handleSameTag(repo, "1.2.3", "sha256:old", "sha256:new")
+	got := handleSameTag(repo, "1.2.3", "sha256:old", "sha256:new")
 
 	if mailMessage.Len() != 0 {
 		t.Errorf("expected no mail message when digest checking is not configured, got %q", mailMessage.String())
+	}
+	if got != "sha256:old" {
+		t.Errorf("handleSameTag() = %q, want sha256:old (nothing installed)", got)
 	}
 }
 
@@ -158,11 +171,38 @@ func TestHandleSameTagDigestDiffRunsRebuildScript(t *testing.T) {
 		UpgradeOnDigestDiff: true,
 		RebuildScript:       "echo rebuilding fromVersionNumber toVersionNumber",
 	}
-	handleSameTag(repo, "1.2.3", "sha256:old", "sha256:new")
+	got := handleSameTag(repo, "1.2.3", "sha256:old", "sha256:new")
 
 	msg := mailMessage.String()
 	if !strings.Contains(msg, "Successfully upgraded from 1.2.3 to 1.2.3") {
 		t.Errorf("expected mail message to record the rebuild as an upgrade, got %q", msg)
+	}
+	// The rebuild succeeded, so the caller must persist latestDigest as
+	// the new baseline right away, not the stale pre-rebuild digest.
+	if got != "sha256:new" {
+		t.Errorf("handleSameTag() = %q, want sha256:new (rebuild succeeded)", got)
+	}
+}
+
+func TestHandleSameTagDigestDiffFailedRebuildKeepsOldBaseline(t *testing.T) {
+	mailMessage.Reset()
+	defer mailMessage.Reset()
+
+	repo := &ImageConfig{
+		Name:                "library/nginx",
+		UpgradeOnDigestDiff: true,
+		RebuildScript:       "exit 1",
+	}
+	got := handleSameTag(repo, "1.2.3", "sha256:old", "sha256:new")
+
+	msg := mailMessage.String()
+	if !strings.Contains(msg, "Error occurred while upgrading") {
+		t.Errorf("expected mail message to record the failure, got %q", msg)
+	}
+	// The rebuild failed, so the image on disk is still sha256:old: the
+	// caller must not persist latestDigest as if it had been installed.
+	if got != "sha256:old" {
+		t.Errorf("handleSameTag() = %q, want sha256:old (rebuild failed, nothing installed)", got)
 	}
 }
 
@@ -190,11 +230,14 @@ func TestRunUpgradeScriptRecordsFailure(t *testing.T) {
 	defer mailMessage.Reset()
 
 	repo := &ImageConfig{Name: "library/nginx"}
-	runUpgradeScript(repo, "exit 1", "1.2.3", "1.2.4")
+	ok := runUpgradeScript(repo, "exit 1", "1.2.3", "1.2.4")
 
 	msg := mailMessage.String()
 	if !strings.Contains(msg, "Error occurred while upgrading") {
 		t.Errorf("expected mail message to record the failure, got %q", msg)
+	}
+	if ok {
+		t.Error("runUpgradeScript() = true, want false for a failing script")
 	}
 }
 
@@ -203,10 +246,13 @@ func TestRunUpgradeScriptSubstitutesFromAndTo(t *testing.T) {
 	defer mailMessage.Reset()
 
 	repo := &ImageConfig{Name: "library/nginx"}
-	runUpgradeScript(repo, "echo from=fromVersionNumber to=toVersionNumber", "1.2.3", "1.3.0")
+	ok := runUpgradeScript(repo, "echo from=fromVersionNumber to=toVersionNumber", "1.2.3", "1.3.0")
 
 	msg := mailMessage.String()
 	if !strings.Contains(msg, "Successfully upgraded from 1.2.3 to 1.3.0") {
 		t.Errorf("expected mail message to record the version change, got %q", msg)
+	}
+	if !ok {
+		t.Error("runUpgradeScript() = false, want true for a succeeding script")
 	}
 }
