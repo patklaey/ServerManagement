@@ -28,18 +28,18 @@ docker exec owncloud-db sh -c "mysqldump -u ${OWNCLOUD_DB_USER} -p'${OWNCLOUD_DB
 cp -p /root/db_backup/owncloud-utf.sql /mnt/backup/owncloud-utf.sql
 
 # Save the owncloud directory
-docker-compose --env-file /data/operations/docker/docker-owncloud/.env -f /data/operations/docker/docker-owncloud/docker-compose.yml stop
+docker compose --env-file /data/operations/docker/docker-owncloud/.env -f /data/operations/docker/docker-owncloud/docker-compose.yaml stop
 echo -e "\nSaving owncloud directory..."
 rsync --verbose --archive -h /data/owncloud /mnt/backup/home/
 
 # Save owncloud docker volumes
 rsync --verbose --archive -h /data/docker-volumes/owncloud-database /mnt/backup/docker-volumes
 rsync --verbose --archive -h /data/docker-volumes/owncloud-backup /mnt/backup/docker-volumes
-docker-compose --env-file /data/operations/docker/docker-owncloud/.env -f /data/operations/docker/docker-owncloud/docker-compose.yml start
+docker compose --env-file /data/operations/docker/docker-owncloud/.env -f /data/operations/docker/docker-owncloud/docker-compose.yaml start
 
 # Save all pictures
 echo -e "\nSaving pictures..."
-rsync --verbose --archive -h /home/pat/Pictures /mnt/backup/home/pat/
+rsync --verbose --archive -h /data/pat/Pictures /mnt/backup/home/pat/
 
 # Save wiki database
 echo -e "\nSaving wiki database..."
@@ -52,13 +52,13 @@ docker exec wordpress-db sh -c "mysqldump -u ${WORDPRESS_DB_USER} -p'${WORDPRESS
 cp -p /root/db_backup/wordpress-utf.sql /mnt/backup/wordpress-utf.sql
 
 # Save blog volumes
-docker-compose --env-file /data/operations/docker/docker-wordpress/.env -f /data/operations/docker/docker-wordpress/docker-compose.yml stop
+docker compose --env-file /data/operations/docker/docker-wordpress/.env -f /data/operations/docker/docker-wordpress/docker-compose.yaml stop
 rsync --verbose --archive -h /data/docker-volumes/wordpress-database /mnt/backup/docker-volumes
 
 # Save blog media
 echo -e "\nSaving blog media..."
 rsync --verbose --archive -h /data/blog-uploads /mnt/backup/home/
-docker-compose --env-file /data/operations/docker/docker-wordpress/.env -f /data/operations/docker/docker-wordpress/docker-compose.yml start
+docker compose --env-file /data/operations/docker/docker-wordpress/.env -f /data/operations/docker/docker-wordpress/docker-compose.yaml start
 
 # Save config data
 echo -e "\nSaving /etc..."
