@@ -1,0 +1,10 @@
+[Unit]
+Description=Check hourly for a new ServerManagement release
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
