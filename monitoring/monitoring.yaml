@@ -1,0 +1,19 @@
+backup:
+  # Log file written by backup/backup.sh
+  local: /var/log/backup.log
+  # Directory holding the remote backup log files
+  remote: /path/to/remote/backup/logs
+# Optional: anything left out uses the default shown here.
+thresholds:
+  maxLoad1: 1.0
+  maxLoad5: 0.75
+  maxLoad15: 0.5
+  minFreeMemKB: 200000  # MemFree + Cached
+  maxDiskUsage: 85      # percent, backup disk
+  localMaxAge: 25h
+  remoteMaxAge: 2h
+  runningMaxAge: 4h     # age of the previous remote run while one is in progress
+pagerduty:
+  authToken:
+  serviceId:
+  from:
