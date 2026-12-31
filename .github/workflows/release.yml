@@ -30,6 +30,8 @@ jobs:
           go build -trimpath -o dist/bin/check-docker-images ./docker
           go build -trimpath -o dist/bin/ipcheck ./ipcheck
           go build -trimpath -o dist/bin/monitoring ./monitoring
+          # Listed one by one so that vars.sh never ends up in a release
+          install -m 755 backup/backup.sh backup/iDriveBackup.sh backup/logrotate.sh dist/bin/
           tar -C dist/bin -czf dist/servermanagement-linux-arm64.tar.gz .
           (cd dist && sha256sum servermanagement-linux-arm64.tar.gz > SHA256SUMS)
 

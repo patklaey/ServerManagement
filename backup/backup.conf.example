@@ -1,0 +1,13 @@
+# Copy outside the repository, e.g. /etc/servermanagement/backup.conf,
+# fill in and protect with: chmod 600
+# This file is read as shell code by backup.sh.
+
+BACKUP_DISK_UUID=''
+
+OWNCLOUD_DB_USER=''
+OWNCLOUD_DB_PASSWORD=''
+OWNCLOUD_DATABASE=''
+
+WORDPRESS_DB_USER=''
+WORDPRESS_DB_PASSWORD=''
+WORDPRESS_DATABASE=''

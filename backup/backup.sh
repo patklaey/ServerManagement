@@ -1,7 +1,27 @@
 #!/bin/bash
 
-script_dir=`dirname $0`
-source ${script_dir}/vars.sh
+usage() {
+    echo "Usage: $0 -c <config file>" >&2
+    exit 1
+}
+
+config=""
+while getopts "c:" option; do
+    case ${option} in
+        c) config=${OPTARG} ;;
+        *) usage ;;
+    esac
+done
+[[ -n ${config} ]] || usage
+
+if [[ ! -f ${config} || ! -r ${config} ]]; then
+    echo "Config file not readable: ${config}" >&2
+    exit 1
+fi
+
+# Without a slash, source would search PATH first
+[[ ${config} == */* ]] || config="./${config}"
+source "${config}"
 
 echo "################################################################################"
 echo "Starting backup"
@@ -40,11 +60,6 @@ docker compose --env-file /data/operations/docker/docker-owncloud/.env -f /data/
 # Save all pictures
 echo -e "\nSaving pictures..."
 rsync --verbose --archive -h /data/pat/Pictures /mnt/backup/home/pat/
-
-# Save wiki database
-echo -e "\nSaving wiki database..."
-docker exec mediawiki-db sh -c "mysqldump -u ${WIKI_DB_USER} -p'${WIKI_DB_PASSWORD}' --opt --quote-names --skip-set-charset --default-character-set=latin1 ${WIKI_DATABASE} > /backup/wiki-utf.sql"
-cp -p /root/db_backup/wiki-utf.sql /mnt/backup/wiki-utf.sql
 
 # Save blog database
 echo -e "\nSaving blog database..."
