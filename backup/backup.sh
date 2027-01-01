@@ -44,7 +44,7 @@ mkdir -p /root/db_backup
 
 # Save owncloud database
 echo -e "\nSaving owncloud database..."
-docker exec owncloud-db sh -c "mysqldump -u ${OWNCLOUD_DB_USER} -p'${OWNCLOUD_DB_PASSWORD}' --opt --quote-names --skip-set-charset --default-character-set=latin1 ${OWNCLOUD_DATABASE} > /backup/owncloud-utf.sql"
+docker exec owncloud-db sh -c "mariadb-dump -u ${OWNCLOUD_DB_USER} -p'${OWNCLOUD_DB_PASSWORD}' --opt --quote-names --skip-set-charset --default-character-set=latin1 ${OWNCLOUD_DATABASE} > /backup/owncloud-utf.sql"
 cp -p /root/db_backup/owncloud-utf.sql /mnt/backup/owncloud-utf.sql
 
 # Save the owncloud directory
@@ -63,7 +63,7 @@ rsync --verbose --archive -h /data/pat/Pictures /mnt/backup/home/pat/
 
 # Save blog database
 echo -e "\nSaving blog database..."
-docker exec wordpress-db sh -c "mysqldump -u ${WORDPRESS_DB_USER} -p'${WORDPRESS_DB_PASSWORD}' --opt --quote-names --skip-set-charset --default-character-set=latin1 ${WORDPRESS_DATABASE} > /backup/wordpress-utf.sql"
+docker exec wordpress-db sh -c "mariadb-dump -u ${WORDPRESS_DB_USER} -p'${WORDPRESS_DB_PASSWORD}' --opt --quote-names --skip-set-charset --default-character-set=latin1 ${WORDPRESS_DATABASE} > /backup/wordpress-utf.sql"
 cp -p /root/db_backup/wordpress-utf.sql /mnt/backup/wordpress-utf.sql
 
 # Save blog volumes
